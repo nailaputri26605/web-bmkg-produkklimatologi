@@ -26,6 +26,8 @@ function showTab(name) {
   if (name !== "inarcm") stopRcm();
   if (document.body.classList.contains("peta-besar")) petaBesarSet(false);
   if (typeof tampilkanAwms === "function") tampilkanAwms(name);
+  if (name === "bmkg" && typeof segarkanPetaGempa === "function") segarkanPetaGempa();
+  if (name === "bmkg" && typeof segarkanRadarCuaca === "function") segarkanRadarCuaca();
 }
 document.querySelectorAll("nav button").forEach(function (b) {
   b.addEventListener("click", function () { showTab(b.dataset.tab); });
@@ -69,6 +71,8 @@ document.querySelectorAll(".subtab").forEach(function (b) {
     panel.querySelectorAll(".subpanel").forEach(function (p) {
       p.classList.toggle("active", p.id === "sub-" + b.dataset.sub);
     });
+    if (b.dataset.sub === "geo" && typeof segarkanPetaGempa === "function") segarkanPetaGempa();
+    if (b.dataset.sub === "met" && typeof segarkanRadarCuaca === "function") segarkanRadarCuaca();
   });
 });
 
@@ -834,11 +838,25 @@ function parseKoordinat(lintang, bujur) {
 function tambahGempa(g, sumber) {
   var k = parseKoordinat(g.Lintang, g.Bujur);
   if (!k) return;
+  var waktu = (g.Tanggal || "") + (g.Jam ? ", " + g.Jam : "");
+  var ada = null;
+  for (var i = 0; i < GEOMPA.length; i++) {
+    if (Math.abs(GEOMPA[i].lat - k.lat) < 0.01 && Math.abs(GEOMPA[i].lon - k.lon) < 0.01 && GEOMPA[i].waktu === waktu) {
+      ada = GEOMPA[i];
+      break;
+    }
+  }
+  if (ada) {
+    if (!ada.dirasakan && g.Dirasakan) ada.dirasakan = g.Dirasakan;
+    if (sumber === "autogempa") ada.terbaru = true;
+    return;
+  }
   GEOMPA.push({
     lat: k.lat, lon: k.lon, mag: parseFloat(g.Magnitude) || 0,
-    waktu: (g.Tanggal || "") + (g.Jam ? ", " + g.Jam : ""),
+    waktu: waktu,
     wilayah: g.Wilayah || "-", kedalaman: g.Kedalaman || "-",
-    dirasakan: g.Dirasakan || "", sumber: sumber
+    dirasakan: g.Dirasakan || "", sumber: sumber,
+    terbaru: sumber === "autogempa"
   });
 }
 // jarak haversine dalam kilometer
@@ -865,20 +883,169 @@ var lokasiBtn = document.getElementById("lokasi-btn");
 var lokasiStatus = document.getElementById("lokasi-status");
 var lokasiManual = document.getElementById("lokasi-manual");
 var gempaDekat = document.getElementById("gempa-dekat");
+var gempaRadiusSel = document.getElementById("gempa-radius");
+var gempaFitAllBtn = document.getElementById("gempa-fit-all");
+var gempaFitMeBtn = document.getElementById("gempa-fit-me");
+var gempaPetaInfo = document.getElementById("gempa-peta-info");
+var gempaMap = null, gempaLayer = null, gempaUserLayer = null;
+
+function escHtml(s) {
+  return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+    return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+  });
+}
+
+function pastikanPetaGempa() {
+  var elMap = document.getElementById("gempa-map");
+  if (!elMap || typeof L === "undefined" || elMap.offsetParent === null) return null;
+  if (!gempaMap) {
+    gempaMap = L.map(elMap, { center: [-2.2, 118], zoom: 5, minZoom: 3 });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap contributors",
+      maxZoom: 16
+    }).addTo(gempaMap);
+    gempaLayer = L.layerGroup().addTo(gempaMap);
+    gempaUserLayer = L.layerGroup().addTo(gempaMap);
+    gempaMap.on("click", function (e) {
+      setLokasi(e.latlng.lat, e.latlng.lng, null, "Titik pilihan di peta");
+    });
+  }
+  return gempaMap;
+}
+
+function segarkanPetaGempa() {
+  setTimeout(function () {
+    var m = pastikanPetaGempa();
+    if (!m) return;
+    m.invalidateSize();
+    renderGempaMap(!!lokasiAku);
+  }, 60);
+}
+
+function fokusLokasiSayaDiPeta() {
+  if (!gempaMap || !lokasiAku) return;
+  var radMeter = RADIUS_WASPADA * 1000;
+  var c = L.circle([lokasiAku.lat, lokasiAku.lon], { radius: radMeter });
+  var b = c.getBounds();
+  gempaMap.fitBounds(b, { padding: [24, 24], maxZoom: 9 });
+}
+
+function renderGempaMap(autoZoom) {
+  var m = pastikanPetaGempa();
+  if (!m) return;
+  gempaLayer.clearLayers();
+  gempaUserLayer.clearLayers();
+
+  if (gempaPetaInfo) {
+    if (!GEOMPA.length) {
+      gempaPetaInfo.textContent = "Memuat data pusat gempa BMKG...";
+    } else if (lokasiAku) {
+      var jmlDalam = GEOMPA.filter(function (g) {
+        return jarakKm(lokasiAku.lat, lokasiAku.lon, g.lat, g.lon) <= RADIUS_WASPADA;
+      }).length;
+      gempaPetaInfo.textContent = GEOMPA.length + " pusat gempa ditampilkan · " +
+        jmlDalam + " dalam radius " + RADIUS_WASPADA + " km.";
+    } else {
+      gempaPetaInfo.textContent = GEOMPA.length + " pusat gempa terbaru BMKG. Aktifkan lokasi atau klik peta untuk cek radius sekitar.";
+    }
+  }
+
+  var terdekat = null;
+  if (lokasiAku && GEOMPA.length) {
+    GEOMPA.forEach(function (g) {
+      var km = jarakKm(lokasiAku.lat, lokasiAku.lon, g.lat, g.lon);
+      if (!terdekat || km < terdekat.km) terdekat = { g: g, km: km };
+    });
+  }
+
+  GEOMPA.forEach(function (g) {
+    var warna = g.mag >= 6 ? "#b91c1c" : (g.mag >= 5 ? "#ea580c" : "#f59e0b");
+    var rad = Math.max(6, Math.min(18, 4 + g.mag * 2));
+    var dalamRadius = lokasiAku && jarakKm(lokasiAku.lat, lokasiAku.lon, g.lat, g.lon) <= RADIUS_WASPADA;
+    var marker = L.circleMarker([g.lat, g.lon], {
+      radius: rad,
+      color: g.terbaru ? "#111827" : "#ffffff",
+      weight: g.terbaru ? 2.5 : (dalamRadius ? 2.2 : 1.5),
+      fillColor: warna,
+      fillOpacity: 0.88
+    });
+
+    var jarakInfo = "";
+    if (lokasiAku) {
+      var km = Math.round(jarakKm(lokasiAku.lat, lokasiAku.lon, g.lat, g.lon));
+      var arah = arahDari(lokasiAku.lat, lokasiAku.lon, g.lat, g.lon);
+      jarakInfo = "<tr><td>Jarak</td><td><b>" + km + " km</b> ke " + escHtml(arah) + "</td></tr>";
+    }
+    var tag = g.terbaru ? '<span class="gempa-popup-tag">Gempa Terkini BMKG</span>' : "";
+    var dirasakanRow = g.dirasakan ? "<tr><td>Dirasakan</td><td>" + escHtml(g.dirasakan) + "</td></tr>" : "";
+    marker.bindPopup(
+      '<div class="gempa-popup">' +
+        "<b>M " + escHtml(g.mag) + " · " + escHtml(g.wilayah) + "</b>" +
+        '<table class="gempa-popup-tbl">' +
+          "<tr><td>Waktu</td><td>" + escHtml(g.waktu) + "</td></tr>" +
+          "<tr><td>Kedalaman</td><td>" + escHtml(g.kedalaman) + "</td></tr>" +
+          jarakInfo +
+          dirasakanRow +
+        "</table>" +
+        tag +
+      "</div>"
+    );
+    marker.addTo(gempaLayer);
+  });
+
+  if (lokasiAku) {
+    L.circle([lokasiAku.lat, lokasiAku.lon], {
+      radius: RADIUS_WASPADA * 1000,
+      color: "#0a63b8",
+      weight: 2,
+      dashArray: "6 6",
+      fillColor: "#0a63b8",
+      fillOpacity: 0.08,
+      interactive: false
+    }).addTo(gempaUserLayer);
+
+    if (terdekat) {
+      L.polyline([[lokasiAku.lat, lokasiAku.lon], [terdekat.g.lat, terdekat.g.lon]], {
+        color: terdekat.km <= RADIUS_WASPADA ? "#c0392b" : "#0a63b8",
+        weight: 2,
+        dashArray: "4 6",
+        interactive: false
+      }).addTo(gempaUserLayer);
+    }
+
+    L.circleMarker([lokasiAku.lat, lokasiAku.lon], {
+      radius: 8,
+      color: "#ffffff",
+      weight: 3,
+      fillColor: "#0a63b8",
+      fillOpacity: 1
+    }).bindPopup(
+      '<div class="gempa-popup"><b>' + escHtml(lokasiAku.nama || "Lokasi Anda") + "</b><br>" +
+      escHtml(fmtKoordinat(lokasiAku.lat, lokasiAku.lon)) +
+      (terdekat ? "<br>Gempa terdekat: <b>" + Math.round(terdekat.km) + " km</b> (M " + escHtml(terdekat.g.mag) + ")" : "") +
+      "</div>"
+    ).addTo(gempaUserLayer);
+
+    if (gempaFitMeBtn) gempaFitMeBtn.hidden = false;
+    if (autoZoom) fokusLokasiSayaDiPeta();
+  }
+}
 
 function fmtKoordinat(lat, lon) {
   return Math.abs(lat).toFixed(2) + "°" + (lat >= 0 ? "LU" : "LS") + ", " +
     Math.abs(lon).toFixed(2) + "°" + (lon >= 0 ? "BT" : "BB");
 }
 function setLokasi(lat, lon, akurasi, nama) {
-  lokasiAku = { lat: lat, lon: lon };
+  lokasiAku = { lat: lat, lon: lon, nama: nama || "Lokasi Anda" };
   if (lokasiStatus) {
     lokasiStatus.textContent = (nama || "Lokasi Anda") + ": " + fmtKoordinat(lat, lon) +
       (akurasi ? " (akurasi ±" + Math.round(akurasi / 100) / 10 + " km)" : "");
   }
   renderGempaDekat();
+  renderGempaMap(true);
 }
 function renderGempaDekat() {
+  renderGempaMap(false);
   if (!gempaDekat || !lokasiAku) return;
   gempaDekat.textContent = "";
   if (!GEOMPA.length) {
@@ -937,6 +1104,22 @@ if (lokasiBtn) {
     }
     setLokasi(la, lo, null, "Lokasi manual");
   });
+}
+if (gempaRadiusSel) {
+  gempaRadiusSel.addEventListener("change", function () {
+    RADIUS_WASPADA = parseInt(this.value, 10) || 200;
+    renderGempaDekat();
+    renderGempaMap(true);
+  });
+}
+if (gempaFitAllBtn) {
+  gempaFitAllBtn.addEventListener("click", function () {
+    var m = pastikanPetaGempa();
+    if (m) m.setView([-2.2, 118], 5);
+  });
+}
+if (gempaFitMeBtn) {
+  gempaFitMeBtn.addEventListener("click", fokusLokasiSayaDiPeta);
 }
 
 getJSON(TEWS + "autogempa.json", "autogempa")
@@ -1118,6 +1301,11 @@ function gambarCuaca() {
   setText("st-angin", fmt1(rata(items, "ws"), " km/jam"));
   setText("st-hujan", hujan.length ? fmt1(hujan.reduce(function (a, b) { return a + b; }, 0), " mm") : "-");
   var p = pilihSlot(items, cuacaHari === 0), big = document.getElementById("cuaca-besar");
+  var wxDesc = (p.cuaca || "").toLowerCase();
+  var wxClass = /petir/.test(wxDesc) ? "wx-petir"
+    : (/hujan/.test(wxDesc) ? "wx-hujan"
+    : (/cerah/.test(wxDesc) && !/berawan tebal/.test(wxDesc) ? "wx-cerah" : "wx-berawan"));
+  big.className = "cuaca-besar " + wxClass;
   big.textContent = "";
   big.appendChild(el("div", "big-ikon", ikon(p.cuaca)));
   var tx = el("div", "big-teks");
@@ -1144,7 +1332,8 @@ function ambilCuaca(kode, nama) {
         if (!m[t]) { m[t] = { tgl: t, items: [] }; hari.push(m[t]); }
         m[t].items.push({ waktu: w, utc: x.utc_datetime, t: x.t, hu: x.hu, cuaca: x.weather_desc, ws: x.ws, wd: x.wd, tp: x.tp });
       });
-      cuacaData = { hari: hari }; cuacaHari = 0; gambarCuaca();
+      cuacaData = { hari: hari, lokasi: j.lokasi || (blok && blok.lokasi) || null }; cuacaHari = 0; gambarCuaca();
+      if (typeof setLokasiRadar === "function" && cuacaData.lokasi) setLokasiRadar(cuacaData.lokasi);
       setText("cuaca-badge", "● Data BMKG");
       cInfo.textContent = "Prakiraan resmi BMKG. Data diperbarui berkala. Sumber: BMKG.";
     })

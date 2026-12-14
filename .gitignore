@@ -9,3 +9,6 @@ hasil/
 *.png
 !img/logo-bmkg.png
 !img/logo-bmkg.png
+*.zip
+*.tar.gz
+*.docx

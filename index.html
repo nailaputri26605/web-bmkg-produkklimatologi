@@ -5,7 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>Produk Klimatologi BMKG</title>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+  <link rel="stylesheet" href="style.css?v=11">
 </head>
 <body>
 
@@ -93,6 +94,60 @@
     </div>
 
     <div class="card">
+      <div class="card-head">
+        <h2>🛰️ Peta Radar Hujan &amp; Awan Live</h2>
+        <div class="chips" role="tablist" aria-label="Mode peta cuaca live">
+          <button type="button" class="chip on" id="radar-mode-rv" aria-selected="true">🌧️ Radar Hujan (Animasi)</button>
+          <button type="button" class="chip" id="radar-mode-windy" aria-selected="false">🛰️ Awan &amp; Angin Live</button>
+        </div>
+      </div>
+
+      <div id="radar-rv-panel">
+        <div class="radar-bar">
+          <div class="radar-ctrl">
+            <button type="button" class="chip" id="radar-prev" title="Langkah sebelumnya" aria-label="Mundur satu frame">‹</button>
+            <button type="button" class="chip on" id="radar-play">▶ Putar</button>
+            <button type="button" class="chip" id="radar-next" title="Langkah berikutnya" aria-label="Maju satu frame">›</button>
+            <strong id="radar-waktu" class="radar-waktu">Memuat data radar...</strong>
+          </div>
+          <div class="radar-ctrl">
+            <label class="radar-op-lbl"><input type="checkbox" id="radar-cov" checked> Cakupan radar</label>
+            <label class="radar-op-lbl">Tebal
+              <input type="range" id="radar-op" min="35" max="95" step="5" value="75" aria-label="Transparansi radar">
+            </label>
+            <button type="button" class="chip" id="radar-fit-id">🇮🇩 Indonesia</button>
+            <button type="button" class="chip" id="radar-fit-lok" hidden>📍 Lokasi Dipilih</button>
+            <button type="button" class="chip" id="radar-refresh" title="Perbarui frame radar terbaru">↻ Segarkan</button>
+          </div>
+        </div>
+        <input type="range" id="radar-slider" class="radar-slider" min="0" max="0" value="0" aria-label="Garis waktu radar hujan">
+        <div id="radar-map" class="gempa-map" aria-label="Peta radar hujan live Indonesia"></div>
+        <div class="gempa-legend">
+          <span class="radar-leg-lbl">Intensitas hujan:</span>
+          <span><i class="rl-box rl-1"></i>Ringan</span>
+          <span><i class="rl-box rl-2"></i>Sedang</span>
+          <span><i class="rl-box rl-3"></i>Lebat</span>
+          <span><i class="rl-box rl-4"></i>Sangat Lebat</span>
+          <span class="note" style="margin:0 0 0 auto">Area agak gelap = belum ada cakupan radar publik RainViewer (misal Jakarta/Jawa). Untuk seluruh Indonesia, klik tab <b>🛰️ Awan &amp; Angin Live</b>.</span>
+        </div>
+      </div>
+
+      <div id="radar-windy-panel" hidden>
+        <div class="radar-bar" style="margin-bottom:10px">
+          <div class="radar-ctrl">
+            <span class="note" style="margin:0">Lapisan langsung:</span>
+            <button type="button" class="chip on" data-windy-layer="clouds">☁️ Awan</button>
+            <button type="button" class="chip" data-windy-layer="rain">🌧️ Hujan &amp; Petir</button>
+            <button type="button" class="chip" data-windy-layer="wind">💨 Angin</button>
+          </div>
+          <button type="button" class="chip" id="windy-fit-lok" hidden>📍 Fokus Lokasi Dipilih</button>
+        </div>
+        <iframe id="windy-frame" class="windy-frame" title="Peta awan dan angin live Indonesia" loading="lazy" allow="geolocation"></iframe>
+        <p class="note">Peta sebaran awan, hujan, dan angin real-time (Windy). Geser atau zoom peta langsung di dalam bingkai.</p>
+      </div>
+    </div>
+
+    <div class="card">
       <div class="card-head"><h2>⚠️ Peringatan Dini Cuaca</h2></div>
       <div id="peringatan">Memuat data...</div>
     </div>
@@ -157,6 +212,35 @@
           <button type="button" class="btn-link" id="lokasi-manual-btn">Pakai koordinat ini</button>
         </div>
         <div id="gempa-dekat"></div>
+        <div class="gempa-peta-wrap">
+          <div class="gempa-peta-bar">
+            <div class="gempa-peta-judul">
+              <b>🗺️ Peta Pusat Gempa Sekitar</b>
+              <span class="note" id="gempa-peta-info">Menampilkan sebaran pusat gempa terbaru dari BMKG.</span>
+            </div>
+            <div class="gempa-peta-ctrl">
+              <label class="gempa-rad-lbl">Radius waspada
+                <select id="gempa-radius">
+                  <option value="100">100 km</option>
+                  <option value="200" selected>200 km</option>
+                  <option value="500">500 km</option>
+                  <option value="1000">1.000 km</option>
+                </select>
+              </label>
+              <button type="button" class="chip" id="gempa-fit-all">Semua Indonesia</button>
+              <button type="button" class="chip" id="gempa-fit-me" hidden>Fokus Lokasi Saya</button>
+            </div>
+          </div>
+          <div id="gempa-map" class="gempa-map" aria-label="Peta sebaran pusat gempa di Indonesia dan sekitar lokasi Anda"></div>
+          <div class="gempa-legend">
+            <span><i class="gl-dot gl-me"></i>Lokasi Anda</span>
+            <span><i class="gl-ring"></i>Radius waspada</span>
+            <span><i class="gl-dot gl-m4"></i>M &lt; 5,0</span>
+            <span><i class="gl-dot gl-m5"></i>M 5,0–5,9</span>
+            <span><i class="gl-dot gl-m6"></i>M ≥ 6,0</span>
+            <span class="note" style="margin:0 0 0 auto">Klik titik gempa untuk detail, atau klik peta untuk cek dari titik lain.</span>
+          </div>
+        </div>
       </div>
     </div>
 
@@ -376,8 +460,11 @@
   <p class="lb-hint">Scroll untuk zoom, seret untuk menggeser, klik dua kali untuk memperbesar atau kembali pas layar.</p>
 </div>
 
-<script src="script.js?v=3"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="script.js?v=6"></script>
+<script src="radar-cuaca.js?v=2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="laporan.js"></script>
+<script src="ai-gemini.js?v=6"></script>
 </body>
 </html>
